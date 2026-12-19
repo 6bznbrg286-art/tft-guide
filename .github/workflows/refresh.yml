@@ -1,0 +1,53 @@
+name: TFT guide refresh
+on:
+  schedule:
+    - cron: '0 8,20 * * *'
+      timezone: Europe/London
+    - cron: '23 8,20 * * *'
+      timezone: Europe/London
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/refresh.yml'
+      - '.github/refresh.py'
+
+concurrency:
+  group: tft-guide-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  refresh:
+    if: github.repository == '6bznbrg286-art/tft-guide' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Check public TFTUp rankings
+        env:
+          SLOT_RETRY: ${{ github.event.schedule == '23 8,20 * * *' }}
+        run: python3 .github/refresh.py prepare
+      - name: Check data with the website validator
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs')
+          const vm = require('node:vm')
+          const html = fs.readFileSync('index.html', 'utf8')
+          const start = html.indexOf('function validateGuide(')
+          const end = html.indexOf('async function startGuide(', start)
+          if (start < 0 || end < 0) throw Error('Missing guide validator')
+          const data = JSON.parse(fs.readFileSync('guide.json', 'utf8'))
+          vm.runInNewContext(html.slice(start,end) + '\nvalidateGuide(data)', {data}, {timeout: 2500})
+          console.log(data.meta.patch, data.meta.revision, data.squads.length)
+          NODE
+      - name: Publish only validated changes and check live Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/refresh.py publish
