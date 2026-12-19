@@ -5,11 +5,12 @@ on:
       timezone: Europe/London
     - cron: '23 8,20 * * *'
       timezone: Europe/London
+    - cron: '59 23 19 12 *'
+      timezone: Europe/London
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/refresh.yml'
       - '.github/refresh.py'
 
 concurrency:
