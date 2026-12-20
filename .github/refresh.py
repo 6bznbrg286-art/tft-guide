@@ -43,6 +43,8 @@ class Rankings(HTMLParser):
     def __init__(self):
         super().__init__()
         self.rows = []
+        self.bands = []
+        self.invalid_metrics = 0
         self.head = []
         self.heading = []
         self.level = self.card = self.tag = self.ignore = None
@@ -81,9 +83,13 @@ class Rankings(HTMLParser):
         self.tag = None
         if name == "h2":
             title = "".join(self.heading).strip()
+            if re.fullmatch(r"T[0-9][+-]?", title):
+                self.bands.append(title)
             self.level = {"T0": "S", "T1": "A", "T2": "B", "T3": "C"}.get(title)
         elif name == "dl" and self.card:
             result = STATS.search(re.sub(r"\s+", "", "".join(self.stats)))
+            if not result:
+                self.invalid_metrics += 1
             if result and self.card["slug"]:
                 pop, avg, top, win = result.groups()
                 count = int(pop.replace(",", ""))
@@ -117,6 +123,7 @@ def read_rankings(html, meta):
             "Rank, region or time window changed")
     total = re.search(r"已分析([\d,.]+[万亿]?)个阵容", head)
     require(len(parser.rows) >= 2, "No usable board metrics, check the public ranking layout")
+    print("Tiers:", parser.bands, "Unparsed metrics:", parser.invalid_metrics)
     return parser.rows, total[1] if total else None
 
 
@@ -177,6 +184,9 @@ def update(source, html, now):
     for squad in data["squads"]:
         row, gear = find_board(squad, rows, data["championInfo"])
         if not row:
+            same_link = [r for r in rows if r["slug"] == squad["url"]]
+            same_carry = [r for r in rows if squad["units"][0] in lineup(r, data["championInfo"])[0][:1]]
+            print(f"Review board {squad['i']} | matching links: {len(same_link)} | carry matches: {len(same_carry)}")
             missed.append(squad["name"])
             continue
         matched += 1
@@ -188,17 +198,23 @@ def update(source, html, now):
     require(matched >= max(2, math.ceil(len(data["squads"]) * 0.75)), "Too many changed boards, keep last good release")
     if missed:
         print("::warning::Some teams need a lineup review. Their previous data was retained.")
-    if matched == len(data["squads"]) and all(
+    # Values may drop once the 7-day sample starts rolling. Retry a suspicious
+    # all-board regression once, then allow a fresh next-slot sample.
+    previous = meta.get("rankedAt")
+    recent = previous and (now - dt.datetime.fromisoformat(previous)) < dt.timedelta(hours=6)
+    if recent and matched == len(data["squads"]) and all(
             int(new["pop"].replace(",", "")) < int(old["pop"].replace(",", ""))
             for new, old in zip(data["squads"], source["squads"])):
         raise ValueError("All samples shrank. Check source freshness before replacing the guide.")
-    if source["squads"] == data["squads"]:
+    if source["squads"] == data["squads"] and meta.get("rankedPending", []) == missed:
         return source
+    meta["rankedPending"] = missed
     stamp = now.astimezone(LONDON)
     meta["date"] = stamp.date().isoformat()
     meta["revision"] = max(meta["revision"] + 1, int(stamp.strftime("%Y%m%d%H%M")))
     meta["rankedAt"] = stamp.isoformat(timespec="seconds")
     count = f"（全榜约 {total} 条记录）" if total else ""
+    count = re.sub(r"([0-9])([万亿])", r"\1 \2", count)
     note = "以下阵容暂用上次样本：" + "、".join(missed) + "。" if missed else ""
     meta["sample"] = (f"TFTUp 全地区标准排位榜{count}，统计最近 7 天内该补丁的翡翠及以上对局。"
                       f"英国时间 {stamp:%m 月 %d 日 %H:%M} 核对，样本数见阵容详情。{note}")
@@ -224,7 +240,8 @@ def prepare():
     before = json.loads(GUIDE.read_text(encoding="utf-8"))
     require(before["schema"] == 1, "Unsupported guide schema")
     previous = before["meta"].get("rankedAt")
-    if previous and os.environ.get("SLOT_RETRY") == "true":
+    partial = before["meta"].get("rankedPending") or "暂用上次样本" in before["meta"]["sample"]
+    if previous and not partial and os.environ.get("SLOT_RETRY") == "true":
         slot = now.replace(hour=20 if now.hour >= 20 else 8, minute=0, second=0, microsecond=0)
         if dt.datetime.fromisoformat(previous) >= slot and public_copy() == before:
             report("本时段数据已上线，跳过重复抓取。")
