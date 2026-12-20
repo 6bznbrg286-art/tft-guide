@@ -83,9 +83,10 @@ class Rankings(HTMLParser):
         self.tag = None
         if name == "h2":
             title = "".join(self.heading).strip()
-            if re.fullmatch(r"T[0-9][+-]?", title):
+            if re.fullmatch(r"(?:T[0-9][+-]?|S\+)", title):
                 self.bands.append(title)
-            self.level = {"T0": "S", "T1": "A", "T2": "B", "T3": "C"}.get(title)
+            # The public guide has four grades. Keep both extremes in range.
+            self.level = {"S+": "S", "T0": "S", "T1": "A", "T2": "B", "T3": "C", "T4": "C"}.get(title)
         elif name == "dl" and self.card:
             result = STATS.search(re.sub(r"\s+", "", "".join(self.stats)))
             if not result:
