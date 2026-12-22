@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 LONDON = ZoneInfo("Europe/London")
-SOURCE = "https://tftup.com/zh-CN/meta-comps-tier-list"
+SOURCE = "https://tftup.com/zh-CN/meta-comps-tier-list?rank=e-c"
 PUBLIC = "https://6bznbrg286-art.github.io/tft-guide/guide.json"
 GUIDE = Path("guide.json")
 STATS = re.compile(
